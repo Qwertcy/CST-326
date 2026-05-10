@@ -1,105 +1,174 @@
-using UnityEngine; // provides monobehaviour, camera, raycasting, and core unity types
-using UnityEngine.InputSystem; // provides access to the new input system mouse api
-using WarcraftChess.Runtime.Core; // imports gamestate, movecommand, boardcoord, and piece identity types
-using WarcraftChess.Runtime.Rules; // imports move legality and execution systems used by the local input loop
+using System.Collections.Generic; // provides list support for cached legal moves
+using UnityEngine; // provides monobehaviour, camera, raycasting, debug logging, and vector types
+using UnityEngine.InputSystem; // provides the new input system mouse api
+using WarcraftChess.Runtime.Core; // imports gamestate, movecommand, boardcoord, pieceid, and piecestate
+using WarcraftChess.Runtime.Rules; // imports legal move generation, legality checking, and move execution systems
 
-namespace WarcraftChess.Runtime.Presentation // defines namespace for input handling systems
+namespace WarcraftChess.Runtime.Presentation // defines namespace for presentation-layer input handling
 {
-    public sealed class BoardInputController : MonoBehaviour // handles local mouse input and converts clicks into piece selection or move execution
+    public sealed class BoardInputController : MonoBehaviour // converts local mouse clicks into selection and move commands
     {
-        private GameState gameState; // stores the active runtime game state being interacted with
-        private BoardRenderer boardRenderer; // stores the renderer used to refresh visuals after moves execute
+        private GameState gameState; // stores the active simulation state that remains the source of truth
+        private BoardRenderer boardRenderer; // stores the renderer used for highlights and visual refreshes
 
-        private PieceId? selectedPiece; // tracks the currently selected piece identity if a piece has been chosen
-        private BoardCoord? selectedCoord; // tracks the currently selected piece's logical board coordinate
+        private PieceId? selectedPiece; // stores the currently selected piece id when a piece is selected
+        private BoardCoord? selectedCoord; // stores the selected piece's board coordinate when a piece is selected
+        private List<MoveCommand> selectedLegalMoves = new List<MoveCommand>(); // stores legal moves for the selected piece so highlights and move checks stay aligned
 
-        public void Initialize(GameState state, BoardRenderer renderer) // initializes the input controller with the active game state and renderer
+        private GameHudController hudController; // stores the hud controller used to show selection, turn, and move feedback
+
+        public void Initialize(GameState state, BoardRenderer renderer, GameHudController hud) // initializes the controller with active state, renderer, and hud feedback
         {
-            gameState = state; // assigns the active runtime state used for legality checks and move execution
-            boardRenderer = renderer; // assigns the board renderer used to redraw the board after state changes
+            gameState = state; // stores the active game state reference for input-driven commands
+            boardRenderer = renderer; // stores the renderer reference for visual updates and coordinate conversion
+            hudController = hud; // stores the hud controller reference for ui feedback
         }
 
-        private void Update() // runs every frame to detect local player click input
+        private void Update() // runs every frame and checks for mouse input
         {
-            if (Mouse.current == null) // ensures a mouse device is available before trying to read button state
-                return; // exits early when no mouse device is present
+            if (Mouse.current == null) // ensures a mouse device exists before reading input
+                return; // exits early if no mouse is available
 
-            if (Mouse.current.leftButton.wasPressedThisFrame) // detects a left mouse click using the new input system
+            if (Mouse.current.rightButton.wasPressedThisFrame) // detects right-click using the new input system
             {
-                HandleClick(); // processes the click into a selection or attempted move
+                ClearSelection(); // clears current selection and highlights when the player right-clicks
+                return; // exits so right-click does not also process as a left-click action
+            }
+
+            if (Mouse.current.leftButton.wasPressedThisFrame) // detects left-click using the new input system
+            {
+                HandleLeftClick(); // processes the left-click as selection, selection switch, or move attempt
             }
         }
 
-        private void HandleClick() // processes a raycast click into selection or move execution behavior
+        private void HandleLeftClick() // resolves a left-click into either selecting a piece or attempting a move
         {
-            Camera mainCamera = Camera.main; // retrieves the scene's main camera for screen-to-world ray generation
-            if (mainCamera == null) // ensures a valid camera exists before attempting a raycast
-            {
-                Debug.LogError("main camera not found"); // reports missing camera setup clearly in the console
-                return; // exits because clicking cannot work without a camera
-            }
-
-            Vector2 mousePosition = Mouse.current.position.ReadValue(); // reads the current mouse screen position from the new input system
-            Ray ray = mainCamera.ScreenPointToRay(mousePosition); // creates a ray from the camera through the clicked screen position
-
-            if (!Physics.Raycast(ray, out RaycastHit hit)) // performs the raycast and exits if no collider was hit
-                return; // exits early when the click does not hit a board tile or piece
-
-            PieceView pieceView = hit.collider.GetComponent<PieceView>(); // checks whether the clicked object is a rendered piece placeholder
-            if (pieceView != null) // handles clicking directly on a piece
-            {
-                TrySelectPiece(pieceView); // attempts to select the clicked piece if it belongs to the current player
-                return; // exits because piece selection is handled separately from tile movement
-            }
-
-            BoardCoord targetCoord = boardRenderer.WorldToBoard(hit.point); // converts the world-space hit location into a logical board coordinate
-            TryMoveSelectedPiece(targetCoord); // attempts to move the currently selected piece to the clicked board square
-        }
-
-        private void TrySelectPiece(PieceView pieceView) // selects a clicked piece when it belongs to the player whose turn it is
-        {
-            if (gameState == null) // ensures the controller has been initialized before allowing selection
-                return; // exits defensively if initialization did not happen
-
-            if (!gameState.Pieces.TryGetValue(pieceView.PieceId, out PieceState pieceState)) // resolves the clicked view back to the runtime piece state
-                return; // exits if the runtime piece cannot be found
-
-            if (!pieceState.IsAlive) // prevents selecting pieces that are no longer alive in the runtime state
-                return; // exits because dead pieces should not be interactable
-
-            if (pieceState.Owner != gameState.CurrentPlayer) // restricts local interaction to the side whose turn it currently is
-            {
-                Debug.Log("cannot select opponent piece on this turn"); // provides simple local feedback when clicking the wrong side
-                return; // exits because command generation must respect turn ownership
-            }
-
-            selectedPiece = pieceView.PieceId; // stores the selected runtime piece id for the next movement click
-            selectedCoord = pieceView.BoardCoord; // stores the selected piece's logical origin coordinate
-            Debug.Log($"selected piece: {pieceView.Owner} {pieceView.PieceType} at {pieceView.BoardCoord}"); // prints a readable selection log for debugging
-        }
-
-        private void TryMoveSelectedPiece(BoardCoord targetCoord) // attempts to move the currently selected piece to the clicked target square
-        {
-            if (gameState == null || boardRenderer == null) // ensures the controller is initialized before trying to execute moves
+            if (gameState == null || boardRenderer == null) // ensures the controller has been initialized before processing clicks
                 return; // exits defensively if required references are missing
 
-            if (!selectedPiece.HasValue || !selectedCoord.HasValue) // ensures a piece has already been selected before interpreting a tile click as a move
-                return; // exits because there is no selected origin for the move command
-
-            MoveCommand move = new MoveCommand(selectedPiece.Value, selectedCoord.Value, targetCoord); // constructs a runtime move command from the selected origin to the clicked target
-            if (LegalMoveService.IsMoveFullyLegal(gameState, move)) // validates the attempted move through the fully legal chess rules layer
+            Camera mainCamera = Camera.main; // retrieves the scene's main camera for screen-to-world raycasting
+            if (mainCamera == null) // checks whether a main camera exists in the scene
             {
-                PieceMoveExecutor.ExecuteMove(gameState, move); // mutates the runtime state by applying the validated move
-                boardRenderer.Render(gameState); // redraws the board and pieces from the updated runtime state
-                Debug.Log($"move executed: {selectedCoord.Value} -> {targetCoord}"); // prints a readable execution log for debugging and local feedback
-            }
-            else
-            {
-                Debug.Log($"illegal move: {selectedCoord.Value} -> {targetCoord}"); // prints simple feedback when the clicked move is not legal
+                Debug.LogError("main camera not found"); // reports missing camera setup clearly
+                return; // exits because raycasting cannot work without a camera
             }
 
-            selectedPiece = null; // clears piece selection after the attempt so the next click starts a new interaction cycle
-            selectedCoord = null; // clears stored origin after the attempt so stale coordinates are not reused
+            Vector2 mousePosition = Mouse.current.position.ReadValue(); // reads the current mouse position from the new input system
+            Ray ray = mainCamera.ScreenPointToRay(mousePosition); // creates a world ray from the screen click position
+
+            if (!Physics.Raycast(ray, out RaycastHit hit)) // raycasts into the scene and checks whether anything was clicked
+                return; // exits when the click does not hit a piece or board tile
+
+            PieceView clickedPieceView = hit.collider.GetComponent<PieceView>(); // checks whether the clicked collider belongs to a rendered piece
+
+            if (clickedPieceView != null) // handles clicks on occupied squares first
+            {
+                HandlePieceClick(clickedPieceView); // processes piece-click behavior depending on selection state and ownership
+                return; // exits because the piece click has been handled
+            }
+
+            BoardCoord clickedCoord = boardRenderer.WorldToBoard(hit.point); // converts the clicked board tile world position into a logical board coordinate
+            HandleBoardSquareClick(clickedCoord); // processes empty-square click behavior
+        }
+
+        private void HandlePieceClick(PieceView clickedPieceView) // handles click behavior when the player clicks a piece
+        {
+            if (!gameState.Pieces.TryGetValue(clickedPieceView.PieceId, out PieceState clickedPieceState)) // resolves the clicked view back to runtime piece state
+                return; // exits if the runtime piece no longer exists
+
+            if (!clickedPieceState.IsAlive) // prevents interaction with pieces that are dead in simulation state
+                return; // exits because dead pieces should not be selectable or targetable as board pieces
+
+            if (!selectedPiece.HasValue || !selectedCoord.HasValue) // checks whether no piece is currently selected
+            {
+                TrySelectPiece(clickedPieceView, clickedPieceState); // attempts to select this clicked piece
+                return; // exits because no move can be attempted without a previous selection
+            }
+
+            if (selectedPiece.Value == clickedPieceView.PieceId) // checks whether the player clicked the currently selected piece again
+            {
+                ClearSelection(); // deselects the piece when clicked again
+                return; // exits because deselection is complete
+            }
+
+            if (clickedPieceState.Owner == gameState.CurrentPlayer) // checks whether the clicked piece belongs to the active player
+            {
+                TrySelectPiece(clickedPieceView, clickedPieceState); // switches selection to the newly clicked friendly piece
+                return; // exits because selection switching is complete
+            }
+
+            TryMoveSelectedPiece(clickedPieceView.BoardCoord); // treats enemy-piece click as a capture attempt onto that occupied square
+        }
+
+        private void HandleBoardSquareClick(BoardCoord clickedCoord) // handles click behavior when the player clicks an empty board square
+        {
+            if (!clickedCoord.IsInBounds()) // rejects clicks that convert outside the logical board
+                return; // exits when the click is outside playable coordinates
+
+            if (!selectedPiece.HasValue || !selectedCoord.HasValue) // checks whether no piece is selected
+                return; // exits because empty-square clicks do nothing without a selected piece
+
+            TryMoveSelectedPiece(clickedCoord); // attempts to move the selected piece to the clicked square
+        }
+
+        private void TrySelectPiece(PieceView pieceView, PieceState pieceState) // selects a piece if it belongs to the active player
+        {
+            if (pieceState.Owner != gameState.CurrentPlayer) // restricts direct selection to the player whose turn it is
+                return; // exits silently because enemy pieces are not directly selectable during local chess movement
+
+            selectedPiece = pieceView.PieceId; // stores the selected piece id for future move attempts
+            selectedCoord = pieceState.Position; // stores the selected piece's current simulation coordinate as the move origin
+            selectedLegalMoves = LegalMoveGenerator.GetLegalMovesForPiece(gameState, pieceView.PieceId); // asks the rules engine for this piece's fully legal moves
+
+            boardRenderer.ShowMoveHighlights(gameState, pieceState, selectedLegalMoves); // displays selected-square and destination highlights
+            Debug.Log($"selected piece: {pieceState.Owner} {pieceState.Type} at {pieceState.Position} | legal moves: {selectedLegalMoves.Count}"); // logs selection details for debugging
+        }
+
+        private void TryMoveSelectedPiece(BoardCoord targetCoord) // attempts to execute a move from the selected piece to the target coordinate
+        {
+            if (!selectedPiece.HasValue || !selectedCoord.HasValue) // ensures a piece is selected before attempting a move
+                return; // exits if there is no selected origin
+
+            if (!TryFindMatchingSelectedMove(targetCoord, out MoveCommand matchingMove)) // searches for a generated legal move matching the clicked destination
+            {
+                Debug.Log($"illegal move: {selectedCoord.Value} -> {targetCoord}"); // logs illegal attempt while preserving selection
+                return; // keeps selection and highlights active so the player can choose a valid square
+            }
+
+            PieceMoveExecutor.ExecuteMove(gameState, matchingMove); // applies the already-generated legal move to the simulation state
+            boardRenderer.Render(gameState); // refreshes the board visuals from the updated game state
+            Debug.Log($"move executed: {selectedCoord.Value} -> {targetCoord}"); // logs successful move execution
+
+            ClearSelection(); // clears selection and highlights after a successful move
+        }
+
+        private bool TryFindMatchingSelectedMove(BoardCoord targetCoord, out MoveCommand matchingMove) // searches cached legal moves for one matching the clicked destination
+        {
+            foreach (MoveCommand move in selectedLegalMoves) // iterates through every legal move generated for the selected piece
+            {
+                if (move.To == targetCoord) // checks whether this legal move targets the clicked square
+                {
+                    matchingMove = move; // outputs the matching generated move command
+                    return true; // reports that a matching legal move was found
+                }
+            }
+
+            matchingMove = default; // outputs a default value when no matching move exists
+            return false; // reports that no matching legal move was found
+        }
+
+        private void ClearSelection() // clears selected piece state and removes selection highlights
+        {
+            selectedPiece = null; // clears the selected piece id
+            selectedCoord = null; // clears the selected piece origin coordinate
+            selectedLegalMoves.Clear(); // clears cached legal moves for the previous selection
+
+            if (boardRenderer != null) // ensures a renderer exists before clearing visual highlights
+            {
+                boardRenderer.ClearHighlights(); // removes selected-square and legal-move highlights from the board
+            }
+
+            Debug.Log("selection cleared"); // logs deselection for debugging
         }
     }
 }

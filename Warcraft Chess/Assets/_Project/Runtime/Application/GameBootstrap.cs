@@ -1,22 +1,46 @@
 using System.Collections.Generic;
-using UnityEngine; // gives access to monobehaviour and unity logging
-using WarcraftChess.Runtime.Core; // imports core state types used for match inspection and command creation
+using UnityEngine;
+using WarcraftChess.Runtime.Core; // core state types used for match inspection and command creation
 using WarcraftChess.Runtime.Presentation;
-using WarcraftChess.Runtime.Rules; // imports movement validation systems
+using WarcraftChess.Runtime.Rules; //  movement validation systems
 
-namespace WarcraftChess.Runtime.Application // defines the namespace for scene bootstrapping logic
+namespace WarcraftChess.Runtime.Application
 {
-    public sealed class GameBootstrap : MonoBehaviour // unity entry point for the local prototype scene
+    public sealed class GameBootstrap : MonoBehaviour
     {
         private void Start()
         {
-            GameState gameState = LocalMatchFactory.CreateStandardChessMatch(12345);
-            BoardRenderer boardRenderer = FindAnyObjectByType<BoardRenderer>();
-            BoardInputController input = FindAnyObjectByType<BoardInputController>();
+            Debug.Log("warcraft chess bootstrap started");
 
-            boardRenderer.Render(gameState);
+            GameState gameState = LocalMatchFactory.CreateStandardChessMatch(12345); // creates a fresh deterministic local match state using the tested chess engine
 
-            input.Initialize(gameState, boardRenderer);
+            BoardRenderer boardRenderer = FindAnyObjectByType<BoardRenderer>(); // locates in scene
+            BoardInputController inputController = FindAnyObjectByType<BoardInputController>();
+            GameHudController hudController = FindAnyObjectByType<GameHudController>();
+
+            if (boardRenderer == null)
+            {
+                Debug.LogError("board renderer not found in scene");
+                return;
+            }
+
+            if (inputController == null)
+            {
+                Debug.LogError("board input controller not found in scene");
+                return;
+            }
+
+            if (hudController == null)
+            {
+                Debug.LogError("game hud controller not found in scene");
+                return;
+            }
+
+            boardRenderer.Render(gameState); // renders the logical game state as board tiles and piece placeholders
+            hudController.Initialize(gameState); // initializes the hud using the active game state
+            inputController.Initialize(gameState, boardRenderer, hudController); // initializes input with game state, renderer, and hud feedback
+
+            Debug.Log($"game initialized | current player: {gameState.CurrentPlayer}, turn: {gameState.TurnNumber}");
         }
 
         //private void Start() // runs automatically when the scene starts
