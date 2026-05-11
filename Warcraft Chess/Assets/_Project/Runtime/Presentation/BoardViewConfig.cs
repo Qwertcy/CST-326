@@ -16,6 +16,9 @@ namespace WarcraftChess.Runtime.Presentation // defines the namespace for visual
         [SerializeField] private Color captureHighlightColor = new Color(0.9f, 0.15f, 0.15f, 0.75f); // sets the color for legal capture destination highlights
         [SerializeField] private Color selectedHighlightColor = new Color(1.0f, 0.85f, 0.1f, 0.75f); // sets the color for the currently selected piece square
 
+        [SerializeField] private float prefabPieceScale = 1.0f; // controls the uniform scale applied to imported piece prefabs
+        [SerializeField] private float prefabPieceYOffset = 0.1f; // controls vertical offset applied to imported piece prefabs so they sit correctly on tiles
+
         public float TileSize => tileSize; // exposes tile size as read-only data for renderer use
         public float PieceHeight => pieceHeight; // exposes piece height as read-only data for renderer use
         public float HighlightHeight => highlightHeight; // exposes highlight height as read-only data for renderer use
@@ -26,5 +29,7 @@ namespace WarcraftChess.Runtime.Presentation // defines the namespace for visual
         public Color MoveHighlightColor => moveHighlightColor; // exposes legal move highlight color as read-only data for renderer use
         public Color CaptureHighlightColor => captureHighlightColor; // exposes capture highlight color as read-only data for renderer use
         public Color SelectedHighlightColor => selectedHighlightColor; // exposes selected square highlight color as read-only data for renderer use
+        public float PrefabPieceScale => prefabPieceScale; // exposes imported prefab scale as read-only data for renderer use
+        public float PrefabPieceYOffset => prefabPieceYOffset; // exposes imported prefab vertical offset as read-only data for renderer use
     }
 }

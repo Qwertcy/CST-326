@@ -14,9 +14,12 @@ namespace WarcraftChess.Runtime.Application
 
             GameState gameState = LocalMatchFactory.CreateStandardChessMatch(12345); // creates a fresh deterministic local match state using the tested chess engine
 
+            //GameState gameState = PromotionPositionFactory.CreateSimplePromotionPosition(); // creates a test position where promotion is immediately available
+
             BoardRenderer boardRenderer = FindAnyObjectByType<BoardRenderer>(); // locates in scene
             BoardInputController inputController = FindAnyObjectByType<BoardInputController>();
             GameHudController hudController = FindAnyObjectByType<GameHudController>();
+            PromotionPromptView promotionPromptView = FindAnyObjectByType<PromotionPromptView>(FindObjectsInactive.Include); // locates the promotion prompt even when its panel starts inactive
 
             if (boardRenderer == null)
             {
@@ -36,9 +39,15 @@ namespace WarcraftChess.Runtime.Application
                 return;
             }
 
+            if (promotionPromptView == null) // checks whether the promotion prompt exists before enabling promotion interaction
+            {
+                Debug.LogError("promotion prompt view not found in scene"); // reports missing promotion ui setup clearly
+                return; // exits because promotion choice handling cannot continue
+            }
+
             boardRenderer.Render(gameState); // renders the logical game state as board tiles and piece placeholders
             hudController.Initialize(gameState); // initializes the hud using the active game state
-            inputController.Initialize(gameState, boardRenderer, hudController); // initializes input with game state, renderer, and hud feedback
+            inputController.Initialize(gameState, boardRenderer, hudController, promotionPromptView); // initializes input with game state, renderer, hud feedback, and promotion prompt
 
             Debug.Log($"game initialized | current player: {gameState.CurrentPlayer}, turn: {gameState.TurnNumber}");
         }

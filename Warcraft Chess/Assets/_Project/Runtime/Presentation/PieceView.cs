@@ -17,10 +17,13 @@ namespace WarcraftChess.Runtime.Presentation // defines the namespace for visual
             Owner = owner; // stores the represented owner for future interaction filtering
             BoardCoord = boardCoord; // stores the represented logical position for future sync and debugging
 
-            Renderer rendererComponent = GetComponent<Renderer>(); // retrieves the renderer used to display the placeholder mesh
-            if (rendererComponent != null) // ensures a renderer exists before applying visual color
+            Renderer[] rendererComponents = GetComponentsInChildren<Renderer>(); // retrieves all renderers on this object and child objects so imported prefabs can be colored too
+            foreach (Renderer rendererComponent in rendererComponents) // iterates through every renderer found on the piece visual
             {
-                rendererComponent.material.color = color; // colors the placeholder based on the owning player
+                if (rendererComponent != null) // checks that this renderer reference is valid
+                {
+                    rendererComponent.material.color = color; // applies owner color to the renderer material for temporary player distinction
+                }
             }
 
             gameObject.name = $"{owner}_{pieceType}_{boardCoord.X}_{boardCoord.Y}"; // gives the visual object a readable name in the hierarchy for debugging

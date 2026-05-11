@@ -12,6 +12,8 @@ namespace WarcraftChess.Runtime.Presentation // defines the namespace for board 
         [SerializeField] private Transform pieceRoot; // optional parent transform used to organize generated piece placeholders in the hierarchy
         [SerializeField] private Transform highlightRoot; // optional parent transform used to organize generated highlight markers in the hierarchy
 
+        [SerializeField] private PiecePrefabRegistry piecePrefabRegistry = new PiecePrefabRegistry(); // stores prefab references used to render piece visuals instead of primitive placeholders
+
         private readonly List<GameObject> highlightObjects = new List<GameObject>(); // tracks active highlight objects so they can be cleared when selection changes
 
         private readonly Dictionary<PieceId, PieceView> pieceViews = new Dictionary<PieceId, PieceView>(); // tracks currently rendered piece views by runtime piece id for later refresh and sync
@@ -93,24 +95,65 @@ namespace WarcraftChess.Runtime.Presentation // defines the namespace for board 
             }
         }
 
-        private void BuildPieceViews(GameState gameState) // generates simple placeholder piece visuals for every live piece in the provided runtime match state
+        private void BuildPieceViews(GameState gameState) // generates visual objects for every live piece in the provided runtime match state
         {
             foreach (PieceState pieceState in gameState.Pieces.Values) // iterates through every runtime piece in the simulation state
             {
                 if (!pieceState.IsAlive) // skips captured or dead pieces because they should not be shown on the board
                     continue; // continues to the next runtime piece
 
-                GameObject pieceObject = GameObject.CreatePrimitive(PrimitiveType.Cylinder); // creates a cylinder primitive as a temporary placeholder piece mesh
+                GameObject pieceObject = CreatePieceObject(pieceState); // creates either an assigned prefab instance or a primitive fallback piece
                 pieceObject.transform.SetParent(pieceRoot, false); // parents the generated piece under the piece root for scene organization
-                pieceObject.transform.position = BoardToWorld(pieceState.Position); // places the placeholder on the correct square from logical board coordinates
-                pieceObject.transform.localScale = new Vector3(0.6f, 0.5f, 0.6f); // gives the placeholder a compact piece-like size that fits on a single tile
+                pieceObject.transform.position = GetPieceWorldPosition(pieceState.Position); // places the visual object on the correct square from logical board coordinates
 
-                PieceView pieceView = pieceObject.AddComponent<PieceView>(); // attaches the piece view component so the object carries runtime identity metadata
-                Color pieceColor = pieceState.Owner == PlayerId.White ? boardViewConfig.WhitePieceColor : boardViewConfig.BlackPieceColor; // selects color based on owning player
+                PieceView pieceView = pieceObject.GetComponent<PieceView>(); // checks whether the prefab already has a piece view component
+                if (pieceView == null) // determines whether the piece view must be added at runtime
+                {
+                    pieceView = pieceObject.AddComponent<PieceView>(); // attaches the piece view component so the object carries runtime identity metadata
+                }
+
+                EnsurePieceHasCollider(pieceObject); // ensures the visual piece can be clicked by physics raycasts
+
+                Color pieceColor = pieceState.Owner == PlayerId.White ? boardViewConfig.WhitePieceColor : boardViewConfig.BlackPieceColor; // selects fallback color based on owning player
                 pieceView.Initialize(pieceState.Id, pieceState.Type, pieceState.Owner, pieceState.Position, pieceColor); // initializes the view with runtime identity and visual appearance
 
                 pieceViews[pieceState.Id] = pieceView; // stores the generated view in the lookup dictionary for future refresh and sync operations
             }
+        }
+
+        private GameObject CreatePieceObject(PieceState pieceState) // creates the visual object for a piece using an assigned prefab or a cylinder fallback
+        {
+            GameObject prefab = piecePrefabRegistry.GetPrefab(pieceState.Owner, pieceState.Type); // asks the registry for a prefab matching owner and piece type
+
+            if (prefab != null) // checks whether a visual prefab has been assigned for this piece
+            {
+                GameObject pieceObject = Instantiate(prefab); // creates an instance of the assigned prefab
+                pieceObject.transform.localScale = Vector3.one * boardViewConfig.PrefabPieceScale; // applies uniform scaling to imported prefab pieces
+                return pieceObject; // returns the prefab instance for placement and initialization
+            }
+
+            GameObject fallbackObject = GameObject.CreatePrimitive(PrimitiveType.Cylinder); // creates a primitive cylinder if no prefab is assigned
+            fallbackObject.transform.localScale = new Vector3(0.6f, 0.5f, 0.6f); // gives the fallback a compact piece-like size that fits on a single tile
+            return fallbackObject; // returns the fallback piece object
+        }
+
+        private Vector3 GetPieceWorldPosition(BoardCoord boardCoord) // converts a logical piece coordinate into a world-space position for rendered pieces
+        {
+            Vector3 position = BoardToWorld(boardCoord); // converts the board coordinate into the centered world-space board position
+            position.y = boardViewConfig.PieceHeight + boardViewConfig.PrefabPieceYOffset; // applies vertical offset so imported prefabs sit above the tile surface
+            return position; // returns the adjusted world-space position for the piece visual
+        }
+
+        private void EnsurePieceHasCollider(GameObject pieceObject) // ensures a spawned visual piece can be clicked with physics raycasts
+        {
+            Collider existingCollider = pieceObject.GetComponentInChildren<Collider>(); // checks whether the prefab or its children already have a collider
+            if (existingCollider != null) // determines whether collision support already exists
+                return; // exits because no runtime collider needs to be added
+
+            CapsuleCollider capsuleCollider = pieceObject.AddComponent<CapsuleCollider>(); // adds a simple capsule collider to make the piece selectable
+            capsuleCollider.radius = 0.35f; // sets a reasonable click radius around the piece
+            capsuleCollider.height = 1.0f; // sets a reasonable click height for the piece
+            capsuleCollider.center = new Vector3(0.0f, 0.5f, 0.0f); // positions the collider so it covers a typical upright chess piece
         }
 
         private void ClearPieceViews() // destroys all currently rendered piece placeholders so the latest state can be drawn fresh

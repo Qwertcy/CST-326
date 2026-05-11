@@ -19,15 +19,46 @@ namespace WarcraftChess.Runtime.Rules // defines namespace for move generation s
 
             foreach (BoardCoord destination in candidateDestinations) // evaluates each candidate destination one by one
             {
-                MoveCommand move = new MoveCommand(piece.Id, piece.Position, destination); // constructs a move command from the piece's current position to the candidate destination
-
-                if (LegalMoveService.IsMoveFullyLegal(gameState, move)) // filters the candidate through full legality including king safety
-                {
-                    legalMoves.Add(move); // stores the move only when it passes full legality checks
-                }
+                AddLegalMoveVariants(gameState, piece, destination, legalMoves); // creates and stores legal move variants for the candidate destination
             }
 
             return legalMoves; // returns the completed list of fully legal moves for the piece
+        }
+
+        private static void AddLegalMoveVariants(GameState gameState, PieceState piece, BoardCoord destination, List<MoveCommand> legalMoves) // adds normal or promotion move variants for a candidate destination
+        {
+            if (IsPromotionDestination(piece, destination)) // checks whether this candidate destination requires pawn promotion
+            {
+                AddPromotionMoveIfLegal(gameState, piece, destination, PieceType.Queen, legalMoves); // adds queen promotion variant if fully legal
+                AddPromotionMoveIfLegal(gameState, piece, destination, PieceType.Rook, legalMoves); // adds rook promotion variant if fully legal
+                AddPromotionMoveIfLegal(gameState, piece, destination, PieceType.Bishop, legalMoves); // adds bishop promotion variant if fully legal
+                AddPromotionMoveIfLegal(gameState, piece, destination, PieceType.Knight, legalMoves); // adds knight promotion variant if fully legal
+                return; // exits after trying all promotion variants
+            }
+
+            MoveCommand move = new MoveCommand(piece.Id, piece.Position, destination); // creates a normal non-promotion move command
+            if (LegalMoveService.IsMoveFullyLegal(gameState, move)) // checks full legality for the normal move
+            {
+                legalMoves.Add(move); // stores the normal move when legal
+            }
+        }
+
+        private static bool IsPromotionDestination(PieceState piece, BoardCoord destination) // determines whether a candidate destination is the final promotion rank for a pawn
+        {
+            if (piece.Type != PieceType.Pawn) // only pawns can promote
+                return false; // returns false for all non-pawn pieces
+
+            int promotionRank = piece.Owner == PlayerId.White ? 7 : 0; // selects final rank based on pawn owner
+            return destination.Y == promotionRank; // returns true if the pawn candidate reaches the final rank
+        }
+
+        private static void AddPromotionMoveIfLegal(GameState gameState, PieceState piece, BoardCoord destination, PieceType promotionPieceType, List<MoveCommand> legalMoves) // creates a promotion move variant and stores it if fully legal
+        {
+            MoveCommand move = new MoveCommand(piece.Id, piece.Position, destination, promotionPieceType); // creates a promotion move with the requested promotion type
+            if (LegalMoveService.IsMoveFullyLegal(gameState, move)) // checks full legality including promotion validity and king safety
+            {
+                legalMoves.Add(move); // stores the promotion move variant when legal
+            }
         }
 
         public static List<MoveCommand> GetLegalMovesForPlayer(GameState gameState, PlayerId playerId) // generates all fully legal moves for every live piece owned by the specified player

@@ -16,12 +16,14 @@ namespace WarcraftChess.Runtime.Presentation // defines namespace for presentati
         private List<MoveCommand> selectedLegalMoves = new List<MoveCommand>(); // stores legal moves for the selected piece so highlights and move checks stay aligned
 
         private GameHudController hudController; // stores the hud controller used to show selection, turn, and move feedback
+        private PromotionPromptView promotionPromptView; // stores the promotion prompt used when a pawn reaches the final rank
 
-        public void Initialize(GameState state, BoardRenderer renderer, GameHudController hud) // initializes the controller with active state, renderer, and hud feedback
+        public void Initialize(GameState state, BoardRenderer renderer, GameHudController hud, PromotionPromptView promotionPrompt) // initializes the controller with active state, renderer, hud, and promotion prompt
         {
             gameState = state; // stores the active game state reference for input-driven commands
             boardRenderer = renderer; // stores the renderer reference for visual updates and coordinate conversion
             hudController = hud; // stores the hud controller reference for ui feedback
+            promotionPromptView = promotionPrompt; // stores the promotion prompt reference for pawn promotion choices
         }
 
         private void Update() // runs every frame and checks for mouse input
@@ -121,7 +123,11 @@ namespace WarcraftChess.Runtime.Presentation // defines namespace for presentati
             selectedLegalMoves = LegalMoveGenerator.GetLegalMovesForPiece(gameState, pieceView.PieceId); // asks the rules engine for this piece's fully legal moves
 
             boardRenderer.ShowMoveHighlights(gameState, pieceState, selectedLegalMoves); // displays selected-square and destination highlights
-            Debug.Log($"selected piece: {pieceState.Owner} {pieceState.Type} at {pieceState.Position} | legal moves: {selectedLegalMoves.Count}"); // logs selection details for debugging
+            if (hudController != null) // checks whether hud feedback is available
+            {
+                hudController.ShowSelectedPiece(pieceState, selectedLegalMoves.Count); // updates selected piece and legal move count display
+                hudController.SetMessage($"selected {pieceState.Owner} {pieceState.Type}"); // updates latest message display
+            }
         }
 
         private void TryMoveSelectedPiece(BoardCoord targetCoord) // attempts to execute a move from the selected piece to the target coordinate
@@ -131,15 +137,41 @@ namespace WarcraftChess.Runtime.Presentation // defines namespace for presentati
 
             if (!TryFindMatchingSelectedMove(targetCoord, out MoveCommand matchingMove)) // searches for a generated legal move matching the clicked destination
             {
-                Debug.Log($"illegal move: {selectedCoord.Value} -> {targetCoord}"); // logs illegal attempt while preserving selection
+                Debug.Log($"illegal move: {selectedCoord.Value} -> {targetCoord}"); // logs illegal move attempt while preserving selection
+
+                if (hudController != null) // checks whether hud feedback is available
+                {
+                    hudController.SetMessage($"illegal move: {selectedCoord.Value} to {targetCoord}"); // updates hud with illegal move feedback
+                }
+
                 return; // keeps selection and highlights active so the player can choose a valid square
             }
 
-            PieceMoveExecutor.ExecuteMove(gameState, matchingMove); // applies the already-generated legal move to the simulation state
-            boardRenderer.Render(gameState); // refreshes the board visuals from the updated game state
-            Debug.Log($"move executed: {selectedCoord.Value} -> {targetCoord}"); // logs successful move execution
+            if (DoesMoveRequirePromotion(matchingMove)) // checks whether this legal move reaches the final rank and needs a promotion choice
+            {
+                if (promotionPromptView == null) // checks whether the prompt is available before trying to ask for a promotion choice
+                {
+                    Debug.LogError("promotion prompt view not assigned"); // reports missing promotion prompt setup clearly
+                    return; // exits because the move cannot be completed without a promotion choice
+                }
 
-            ClearSelection(); // clears selection and highlights after a successful move
+                BoardCoord pendingTargetCoord = targetCoord; // stores the target coordinate for use after the player chooses a promotion type
+
+                if (hudController != null) // checks whether hud feedback is available
+                {
+                    hudController.SetMessage("choose promotion piece"); // tells the player that a promotion choice is required
+                }
+
+                promotionPromptView.Show(selectedPromotionType => // opens the promotion prompt and waits for the player to choose a piece type
+                {
+                    MoveCommand promotionMove = new MoveCommand(matchingMove.PieceId, matchingMove.From, matchingMove.To, selectedPromotionType); // creates the final promotion move with the selected piece type
+                    ExecuteSelectedMove(promotionMove, pendingTargetCoord); // executes the promotion move after the player has chosen the promotion type
+                });
+
+                return; // exits because move execution is now waiting for the promotion callback
+            }
+
+            ExecuteSelectedMove(matchingMove, targetCoord); // executes normal non-promotion moves immediately
         }
 
         private bool TryFindMatchingSelectedMove(BoardCoord targetCoord, out MoveCommand matchingMove) // searches cached legal moves for one matching the clicked destination
@@ -168,7 +200,41 @@ namespace WarcraftChess.Runtime.Presentation // defines namespace for presentati
                 boardRenderer.ClearHighlights(); // removes selected-square and legal-move highlights from the board
             }
 
+            if (hudController != null) // checks whether hud feedback is available
+            {
+                hudController.ClearSelectionDisplay(); // resets selected-piece and legal-move ui text
+                hudController.SetMessage("selection cleared"); // updates the hud status message
+            }
+
             Debug.Log("selection cleared"); // logs deselection for debugging
+        }
+
+        private bool DoesMoveRequirePromotion(MoveCommand move) // determines whether a generated move needs a promotion piece choice before execution
+        {
+            if (!gameState.Pieces.TryGetValue(move.PieceId, out PieceState pieceState)) // tries to find the moving piece in the active game state
+                return false; // returns false if the moving piece cannot be found
+
+            if (pieceState.Type != PieceType.Pawn) // only pawns can promote in classical chess
+                return false; // returns false for all non-pawn pieces
+
+            int promotionRank = pieceState.Owner == PlayerId.White ? 7 : 0; // selects the final rank based on the pawn's owner
+            return move.To.Y == promotionRank; // returns true when the pawn reaches the final rank
+        }
+
+        private void ExecuteSelectedMove(MoveCommand move, BoardCoord targetCoord) // executes a selected legal move and refreshes visuals and hud afterward
+        {
+            BoardCoord originCoord = selectedCoord.Value; // stores the selected origin before clearing selection so feedback can still use it
+
+            PieceMoveExecutor.ExecuteMove(gameState, move); // applies the legal move to the simulation state
+            boardRenderer.Render(gameState); // refreshes the board visuals from the updated simulation state
+
+            if (hudController != null) // checks whether hud feedback is available
+            {
+                hudController.RefreshTurnDisplay(); // updates the current turn display after execution switches players
+                hudController.SetMessage($"move executed: {originCoord} to {targetCoord}"); // writes move execution feedback to the hud
+            }
+
+            ClearSelection(); // clears selection and highlights after a successful move
         }
     }
 }
